@@ -25,10 +25,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-      - name: Send patch notes as Zippy
+      - name: Post downloads and patch notes as Zippy
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ZIPPY_DISCORD_WEBHOOK: ${{ secrets.ZIPPY_DISCORD_WEBHOOK }}
+          ZIPPY_DOWNLOADS_WEBHOOK: ${{ secrets.ZIPPY_DOWNLOADS_WEBHOOK }}
         run: node zippy-release.cjs
 
   verify:
@@ -36,28 +37,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-      - name: Verify Zippy’s channel without posting
+      - name: Verify both Zippy channels without posting
         env:
           ZIPPY_DISCORD_WEBHOOK: ${{ secrets.ZIPPY_DISCORD_WEBHOOK }}
-        run: |
-          node <<'JS'
-          (async () => {
-            const key = process.env.ZIPPY_DISCORD_WEBHOOK || "";
-            if (!/^https:\/\/discord\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9_-]+$/.test(key)) {
-              console.error("ZIPPY_DISCORD_WEBHOOK is missing or invalid.");
-              process.exitCode = 1;
-              return;
-            }
-            const webhook = await fetch(key, {redirect: "error", signal: AbortSignal.timeout(12000)});
-            if (!webhook.ok) throw Error("Webhook lookup failed.");
-            const result = await webhook.json();
-            if (result.name !== "Zippy" || result.channel_id !== "1576340356784586932") throw Error("Webhook destination is not Hollow Crown patch notes.");
-            console.log("Zippy is connected to #patch-notes. Nothing was posted.");
-          })().catch(() => {
-            console.error("Zippy could not verify the Discord webhook and destination.");
-            process.exitCode = 1;
-          });
-          JS
+          ZIPPY_DOWNLOADS_WEBHOOK: ${{ secrets.ZIPPY_DOWNLOADS_WEBHOOK }}
+        run: node zippy-release.cjs --verify
