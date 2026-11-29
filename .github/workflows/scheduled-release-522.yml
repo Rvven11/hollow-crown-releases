@@ -1,0 +1,57 @@
+name: Scheduled Hollow Crown 5.2.2 release
+on:
+  schedule:
+    - cron: '0,5,10,15,20,25,30,35,40,45,50,55 19 30 11 *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify connections or publish at the authorized time
+        type: choice
+        options: [verify, publish]
+        default: verify
+permissions:
+  contents: write
+concurrency:
+  group: hollow-crown-v5.2.2-scheduled-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Publish one Windows ZIP and announce in both Zippy channels
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          ZIPPY_DISCORD_WEBHOOK: ${{ secrets.ZIPPY_DISCORD_WEBHOOK }}
+          ZIPPY_DOWNLOADS_WEBHOOK: ${{ secrets.ZIPPY_DOWNLOADS_WEBHOOK }}
+        run: |
+          node <<'NODE'
+          const {announceAll,verifyDestinations}=require('./zippy-release.cjs');
+          (async()=>{
+            const env=process.env,options={secret:env.ZIPPY_DISCORD_WEBHOOK,downloadsSecret:env.ZIPPY_DOWNLOADS_WEBHOOK};
+            if(env.RELEASE_MODE==='verify'){
+              await verifyDestinations(options);
+              console.log('Zippy verified in both channels. Nothing was published or posted.');
+              return;
+            }
+            const now=Date.now(),at=Date.parse('2026-11-30T19:00:00Z');
+            if(now<at||now>=at+24*60*60*1000){console.log('Outside the authorized November 30 release window. Nothing changed.');return;}
+            const repository=env.GITHUB_REPOSITORY,headers={Authorization:'Bearer '+env.GITHUB_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+            const api=async(url,init={})=>{const r=await fetch('https://api.github.com/repos/'+repository+url,{...init,headers:{...headers,...init.headers},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('GitHub release request failed ('+r.status+').');return r.json();};
+            const releases=await api('/releases?per_page=100');let release=releases.find(r=>r.tag_name==='v5.2.2')||releases.find(r=>r.draft&&r.name==='Hollow Crown 5.2.2 — Enchanted, Evolution & the Living Deep');
+            if(!release)throw Error('The prepared v5.2.2 release is missing.');
+            const zip=release.assets.find(a=>a.name==='Hollow-Crown-5.2.2-Windows.zip'&&a.state==='uploaded'&&a.size>10000000);
+            if(!zip||!release.body?.includes('Weapon Evolution'))throw Error('The verified ZIP or complete patch notes are missing.');
+            await verifyDestinations(options);
+            if(release.draft)release=await api('/releases/'+release.id,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({tag_name:'v5.2.2',target_commitish:'main',draft:false,prerelease:false,make_latest:'true'})});
+            console.log(await announceAll({...options,release,repository,token:env.GITHUB_TOKEN}));
+          })().catch(()=>{console.error('Scheduled release could not finish. Check the prepared release and Zippy announcement markers before retrying.');process.exitCode=1;});
+          NODE
